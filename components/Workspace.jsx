@@ -751,7 +751,7 @@ export default function Workspace() {
                   ? "Your selected notes go to the AI provider to generate and cite practice questions."
                   : current.sample
                     ? "Sample practice uses authored questions and retrieves evidence from this material."
-                    : "You can save and preview custom notes here. To generate questions, set OPENAI_API_KEY in .env.local and restart."}
+                      : "You can save and preview custom notes here. To generate questions, set GOOGLE_GENERATIVE_AI_API_KEY in .env.local and restart."}
               </p>
 
               {error && <p className="error" role="alert">{error}</p>}

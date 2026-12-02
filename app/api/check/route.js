@@ -24,10 +24,10 @@ export async function POST(request) {
     const status = e?.statusCode;
     const message =
       status === 401 || status === 403
-        ? "The AI provider rejected the server key. Check the project environment settings."
+        ? "Gemini rejected the server key. Check GOOGLE_GENERATIVE_AI_API_KEY in the project environment settings."
         : status === 429
           ? "The provider rate or billing limit was reached. Check the account quota and retry."
-          : "The AI service could not complete the diagnostic. Check the connection or model settings and retry.";
+          : "Gemini could not complete the diagnostic. Check the connection or model settings and retry.";
     return Response.json({ error: message }, { status: 503 });
   }
 }

@@ -18,14 +18,15 @@ Open the local URL printed by Next.js, normally **http://localhost:3000**. Keep 
 
 ### Enable the live RAG pipeline
 
-Copy `.env.example` to `.env.local` in the project root. You can do this in the VS Code Explorer on Windows or macOS. Fill the server-side variables and restart the dev server.
+Copy `.env.example` to `.env.local` in the project root. You can do this in the VS Code Explorer on Windows or macOS. Add a Google AI Studio API key and restart the dev server.
 
 ```dotenv
-OPENAI_API_KEY=your_provider_key_here
-OPENAI_MODEL=gpt-4o-mini
+GOOGLE_GENERATIVE_AI_API_KEY=your_google_ai_studio_key_here
+GOOGLE_MODEL=gemini-3.5-flash-lite
+GOOGLE_EMBEDDING_MODEL=gemini-embedding-001
 ```
 
-Use an OpenAI API account with access to the chat and embedding models and available quota. Keep the real key in the environment file or Vercel settings. The browser receives only the mode flag. The API key is never included in the client bundle. AI mode sends the selected notes to the provider for embeddings and retrieved passages for generation.
+Keep the real key in the environment file or Vercel settings. The browser receives only the mode flag. The API key is never included in the client bundle. AI mode sends the selected notes to Google for embeddings and retrieved passages for generation.
 
 Without a key, three sample materials offer local question selection, lexical evidence retrieval, confidence tracking and retests. Their nine questions are authored. Custom notes can be imported and previewed, and custom question generation requires live mode. Use live mode for the assessment demonstration of embeddings and generation.
 
@@ -35,7 +36,7 @@ Without a key, three sample materials offer local question selection, lexical ev
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Ingestion  | The browser accepts pasted text, Markdown or a UTF-8 .txt/.md file. A diagnostic operates on one selected material. The server independently checks the 60–14,000 character range and the 64-passage limit to bound inference cost.                                                                                                  |
 | Chunking   | Markdown headings define concepts. Without headings, blank-line-separated paragraphs define concepts. Each section is split into up to 120-word windows with 20 words of overlap. This preserves local context across a boundary. Chunks get document-local IDs such as S2.                                                          |
-| Embeddings | Vercel AI SDK's `embedMany` sends headed chunks and the selected topic queries through `text-embedding-3-small`. Embedding queries and documents with the same model makes cosine similarity meaningful. Vectors live in memory for this request.                                                                                    |
+| Embeddings | Vercel AI SDK's `embedMany` sends headed chunks and the selected topic queries through `gemini-embedding-001`. Embedding queries and documents with the same model makes cosine similarity meaningful. Vectors live in memory for this request.                                                                                    |
 | Retrieval  | BM25 rewards exact terminology such as TCP. Cosine similarity can find related phrasing. Reciprocal rank fusion combines the two rankings using 1/(60 + rank), with ranks starting at 1. It avoids comparing cosine scores and BM25 scores directly. Keep up to three passages, ensuring at least one belongs to the selected topic. |
 | Generation | The server sends each topic and its retrieved passages to `generateText` with a Zod-constrained output. One request produces up to three application questions, their choices, explanations and exact source quotes. The model can omit a topic when evidence is insufficient.                                                       |
 | Validation | The server accepts only requested topics, valid answer indices, distinct nonempty options and quotes traceable to the retrieved topic passage. It checks quote text after normalizing whitespace. It shuffles options and remaps the answer index. A fabricated source or quote triggers a retry message.                            |
@@ -70,7 +71,7 @@ Stop the development server before starting a production server on the same port
 
 1. Create a GitHub repository and publish the extracted project from VS Code **Source Control → Initialize Repository → Publish to GitHub**. Include `package-lock.json`; the included `.gitignore` excludes local secrets and installed packages.
 2. In Vercel, choose **Add New → Project**, import that repository, select the folder containing `package.json` as the root, and use the Next.js preset.
-3. Set `OPENAI_API_KEY` in the production environment and optionally `OPENAI_MODEL`. Deploy. If you add the key later, redeploy to apply it.
+3. Set `GOOGLE_GENERATIVE_AI_API_KEY` in the production environment and optionally `GOOGLE_MODEL` and `GOOGLE_EMBEDDING_MODEL`. Deploy. If you add the key later, redeploy to apply it.
 4. Open the deployed URL in a fresh browser, confirm **AI mode**, and complete a custom-notes diagnostic. Submit the actual Vercel project URL and a GitHub repository URL your reviewer can access.
 
 ## Trade-offs and next improvements

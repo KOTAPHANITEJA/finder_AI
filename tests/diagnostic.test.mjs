@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
 import { starters } from "../lib/materials.mjs";
 import { chunksOf, retrieve, targetsFor, verdict } from "../lib/retrieval.mjs";
 import { makeCheck, validateQuestion } from "../lib/diagnostic.mjs";
 import { POST } from "../app/api/check/route.js";
+import { GET as getStatus } from "../app/api/status/route.js";
 
 test("long sections retain 20 words across the chunk boundary and stable IDs", () => {
   const words = Array.from({ length: 145 }, (_, i) => "word" + i);
@@ -53,7 +53,7 @@ test("missing topics, short notes, and custom notes without a key yield useful e
   );
   await assert.rejects(
     makeCheck({ text: starters[0].text + " extra" }, ""),
-    /API key/,
+    /Gemini API key/,
   );
 });
 test("reject invented quotes and source IDs even when the model returns a valid schema", () => {
@@ -88,83 +88,90 @@ test("HTTP errors for wrong content type and malformed JSON", async () => {
   assert.equal((await POST(request("text/plain", "hello"))).status, 415);
   assert.equal((await POST(request("application/json", "{"))).status, 400);
 });
-test("full AI SDK pipeline sends retrieved context and validates a provider-shaped reply", async () => {
-  const oldBase = process.env.OPENAI_BASE_URL;
-  const paths = [];
-  const server = createServer(async (req, res) => {
-    const buffers = [];
-    for await (const part of req) buffers.push(part);
-    const body = JSON.parse(Buffer.concat(buffers).toString());
-    paths.push(req.url);
-    res.setHeader("content-type", "application/json");
-    if (req.url.endsWith("/embeddings")) {
-      const arr = Array.isArray(body.input) ? body.input : [body.input];
-      res.end(
-        JSON.stringify({
-          object: "list",
-          model: "fixture",
-          usage: { prompt_tokens: 10, total_tokens: 10 },
-          data: arr.map((s, i) => ({
-            object: "embedding",
-            index: i,
-            embedding: s.includes("Cache") ? [1, 0] : [0, 1],
-          })),
-        }),
-      );
-    } else {
-      const ctx = JSON.parse(
-        body.messages.find((m) => m.role === "user").content,
-      );
-      const questions = ctx.map(({ topic, passages }) => {
-        const c = passages.find((x) => x.heading === topic);
-        return {
-          topic,
-          prompt: "Which statement matches the notes?",
-          options: [
-            c.text,
-            "None of the data is reused.",
-            "Every lookup misses.",
-            "Memory is unlimited.",
-          ],
-          correct: 0,
-          explanation: c.text,
-          quote: c.text,
-          sourceId: c.id,
-        };
-      });
-      res.end(
-        JSON.stringify({
-          id: "test",
-          model: "fixture",
-          created: 1,
-          choices: [
-            {
-              index: 0,
-              message: {
-                role: "assistant",
-                content: JSON.stringify({ questions }),
-              },
-              finish_reason: "stop",
-            },
-          ],
-          usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 },
-        }),
-      );
-    }
-  });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  process.env.OPENAI_BASE_URL =
-    "http://127.0.0.1:" + server.address().port + "/v1";
+test("status reports live mode only when the Gemini key is configured", async () => {
+  const oldGeminiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+  const oldOpenAIKey = process.env.OPENAI_API_KEY;
+  delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+  process.env.OPENAI_API_KEY = "legacy-key";
   try {
-    const text =
-      "## Cache\nA cache stores reusable values to avoid redundant computations.\n\n## Eviction\nAn eviction policy chooses which item to discard when space is limited.";
-    const run = await makeCheck({ text, focus: "Cache" }, "test-only");
-    assert.equal(run.mode, "AI diagnostic");
-    assert.equal(run.questions[0].source.heading, "Cache");
-    assert.deepEqual(paths, ["/v1/embeddings", "/v1/chat/completions"]);
+    assert.deepEqual(await (await getStatus()).json(), { live: false });
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY = "test-key";
+    assert.deepEqual(await (await getStatus()).json(), { live: true });
   } finally {
-    if (oldBase === undefined) delete process.env.OPENAI_BASE_URL;
-    else process.env.OPENAI_BASE_URL = oldBase;
-    await new Promise((resolve) => server.close(resolve));
+    if (oldGeminiKey === undefined)
+      delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+    else process.env.GOOGLE_GENERATIVE_AI_API_KEY = oldGeminiKey;
+    if (oldOpenAIKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = oldOpenAIKey;
   }
+});
+test("Gemini SDK pipeline embeds notes and validates generated evidence", async () => {
+  const requests = [];
+  const providerFetch = async (input, init) => {
+    const url = new URL(input);
+    const body = JSON.parse(init.body);
+    requests.push({ path: url.pathname, body });
+
+    if (url.pathname.endsWith(":batchEmbedContents")) {
+      return Response.json({
+        embeddings: body.requests.map((request) => ({
+          values: request.content.parts[0].text.includes("Cache")
+            ? [1, 0]
+            : [0, 1],
+        })),
+      });
+    }
+
+    assert.ok(url.pathname.endsWith(":generateContent"));
+    const context = JSON.parse(
+      body.contents.find((content) => content.role === "user").parts[0].text,
+    );
+    const questions = context.map(({ topic, passages }) => {
+      const source = passages.find((passage) => passage.heading === topic);
+      return {
+        topic,
+        prompt: "Which statement matches the notes?",
+        options: [
+          source.text,
+          "None of the data is reused.",
+          "Every lookup misses.",
+          "Memory is unlimited.",
+        ],
+        correct: 0,
+        explanation: source.text,
+        quote: source.text,
+        sourceId: source.id,
+      };
+    });
+
+    return Response.json({
+      candidates: [
+        {
+          content: {
+            role: "model",
+            parts: [{ text: JSON.stringify({ questions }) }],
+          },
+          finishReason: "STOP",
+        },
+      ],
+      usageMetadata: {
+        promptTokenCount: 10,
+        candidatesTokenCount: 20,
+        totalTokenCount: 30,
+      },
+    });
+  };
+  const text =
+    "## Cache\nA cache stores reusable values to avoid redundant computations.\n\n## Eviction\nAn eviction policy chooses which item to discard when space is limited.";
+  const run = await makeCheck({ text, focus: "Cache" }, "test-only", providerFetch);
+
+  assert.equal(run.mode, "AI diagnostic");
+  assert.equal(run.questions[0].source.heading, "Cache");
+  assert.deepEqual(
+    requests.map(({ path }) => path.split("/").pop()),
+    [
+      "gemini-embedding-001:batchEmbedContents",
+      "gemini-3.5-flash-lite:generateContent",
+    ],
+  );
 });
